@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Screening · Activ8 CV Screener</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Montserrat:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/static/index.html"><span class="tab">activ8</span> CV Screener</a>
+  <nav class="nav">
+    <a href="/static/index.html" class="active">Screening</a>
+    <a href="/static/admin.html">Admin</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow">CV screening</div>
+      <h1 id="pageTitle">Find your best candidates.</h1>
+    </div>
+    <div class="btns">
+      <button class="btn subtle" onclick="openUpload()">Upload CVs</button>
+      <button class="btn subtle" id="btnScreen" onclick="screenWaiting()">Screen waiting CVs</button>
+      <button class="btn" id="btnFetch" onclick="fetchMail()">Check mailboxes &amp; screen</button>
+    </div>
+  </div>
+
+  <div class="callout bad" id="setupWarn" style="display:none;margin-bottom:16px"></div>
+
+  <div class="progress" id="progress">
+    <b id="progressMsg">Working…</b>
+    <div class="bar"><i id="progressBar" style="width:0"></i></div>
+    <span class="small muted" id="progressCount"></span>
+  </div>
+
+  <div class="layout">
+    <aside>
+      <div class="eyebrow" style="margin-bottom:8px">Vacancies</div>
+      <div class="vlist" id="vlist"></div>
+      <label style="display:flex;gap:6px;align-items:center;font-weight:400;margin-top:12px" class="small muted">
+        <input type="checkbox" id="showClosed" onchange="renderVacancies()"> Show closed vacancies
+      </label>
+    </aside>
+
+    <section>
+      <div class="stats" id="stats"></div>
+      <div class="card" style="padding:16px">
+        <div class="toolbar">
+          <select id="fRec" onchange="loadApps()">
+            <option value="">All AI results</option><option value="shortlist">Shortlist</option>
+            <option value="maybe">Maybe</option><option value="reject">Reject</option>
+          </select>
+          <select id="fDecision" onchange="loadApps()">
+            <option value="">All decisions</option><option value="pending">Pending review</option>
+            <option value="shortlisted">Shortlisted</option><option value="rejected">Rejected</option>
+          </select>
+          <select id="fStatus" onchange="loadApps()">
+            <option value="">All statuses</option><option value="new">Waiting</option><option value="scored">Scored</option><option value="error">Error</option>
+          </select>
+          <input id="fQ" placeholder="Search name or email" oninput="clearTimeout(window._q);window._q=setTimeout(loadApps,300)">
+          <span style="flex:1"></span>
+          <a class="btn ghost sm" id="exportAll">Export CSV</a>
+          <a class="btn ghost sm" id="exportShort">Export shortlisted</a>
+        </div>
+        <div class="bulkbar" id="bulkbar">
+          <b id="bulkCount">0 selected</b>
+          <button class="btn sm" onclick="bulkAsk('shortlisted')">✓ Shortlist selected</button>
+          <button class="btn danger sm" onclick="bulkAsk('rejected')">Reject selected</button>
+          <button class="btn ghost sm" onclick="bulkAsk('pending')">Reset to pending</button>
+          <button class="btn ghost sm" onclick="clearSel()">Clear selection</button>
+          <div id="bulkConfirm" style="flex-basis:100%"></div>
+        </div>
+        <table>
+          <thead><tr><th style="width:36px"><input type="checkbox" id="selAll" title="Select all scored CVs" aria-label="Select all" onchange="selectAll(this.checked)"></th><th>#</th><th>Candidate</th><th>Score</th><th>Must-haves</th><th>AI result</th><th>Decision</th><th>Received</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- Candidate drawer -->
+<div class="drawer-bg" id="drawerBg" onclick="closeDrawer()"></div>
+<aside class="drawer" id="drawer"></aside>
+
+<!-- Upload modal -->
+<div class="modal-bg" id="upModal">
+  <div class="modal" style="width:min(560px,100%)">
+    <div class="eyebrow">Upload</div>
+    <h2 style="margin-bottom:14px">Add CVs manually.</h2>
+    <div class="field"><label>Vacancy</label><select id="upVac"></select></div>
+    <div class="drop" id="drop">Drop PDF, DOCX or TXT files here, or click to choose<input type="file" id="upFiles" multiple accept=".pdf,.docx,.txt" style="display:none"></div>
+    <div class="small muted" id="upList" style="margin-top:8px"></div>
+    <label style="display:flex;gap:6px;align-items:center;font-weight:400;margin-top:12px"><input type="checkbox" id="upScreen" checked> Screen them straight away</label>
+    <div class="btns" style="justify-content:flex-end;margin-top:12px">
+      <button class="btn ghost" onclick="document.getElementById('upModal').classList.remove('open')">Cancel</button>
+      <button class="btn" id="upBtn" onclick="doUpload()">Upload</button>
+    </div>
+  </div>
+</div>
+
+<div class="footer">Activ8 Asia · CV Screener · AI scores are a first pass. A recruiter makes every final decision.</div>
+
+<script src="/static/common.js"></script>
+<script>
+let vacancies = [], apps = [], current = null; // current: vacancy id, or 'unassigned'
+let polling = null, lastJobRunning = false, openId = null, waCfg = {};
+const WA_LABEL = { sent: 'WhatsApp sent', delivered: 'WhatsApp delivered', read: 'WhatsApp read', failed: 'WhatsApp failed' };
+const waPill = s => s ? `<span class="pill ${s === 'failed' ? 'error' : s === 'read' ? 'ok' : 'new'}">${WA_LABEL[s] || s}</span>` : '';
+
+async function init() {
+  const st = await api('/api/status');
+  const mbs = await api('/api/mailboxes');
+  waCfg = await api('/api/whatsapp');
+  const warn = [];
+  if (!st.claude_configured) warn.push('Claude is not connected yet: set <code>ANTHROPIC_API_KEY</code> in Vercel under Settings → Environment Variables, then redeploy.');
+  if (!mbs.length) warn.push('No CV mailbox is set up. Add one in <a href="/static/admin.html">Admin → CV mailboxes</a>, or upload CVs manually.');
+  if (warn.length) { const w = document.getElementById('setupWarn'); w.innerHTML = warn.join('<br>'); w.style.display = 'block'; }
+  await loadVacancies();
+  const saved = localStorage.getItem('cvs_current');
+  const first = vacancies.find(v => v.status === 'open');
+  select(saved === 'unassigned' ? 'unassigned' : (vacancies.find(v => String(v.id) === saved) ? +saved : (first ? first.id : 'unassigned')));
+  pollJob();
+}
+
+async function loadVacancies() {
+  vacancies = await api('/api/vacancies');
+  const un = await api('/api/applications?unassigned=true');
+  vacancies._unassigned = un.length;
+  renderVacancies();
+}
+
+function renderVacancies() {
+  const showClosed = document.getElementById('showClosed').checked;
+  const list = vacancies.filter(v => showClosed || v.status === 'open' || v.id === current);
+  const html = list.map(v => `
+    <button class="vitem ${v.id === current ? 'active' : ''}" onclick="select(${v.id})">
+      <div class="code">${esc(v.code)}${v.status === 'closed' ? ' · CLOSED' : ''}</div>
+      <div class="t">${esc(v.title)}</div>
+      <div class="small muted">${v.total} CVs · ${v.shortlist} shortlist${v.pending ? ' · ' + v.pending + ' waiting' : ''}</div>
+    </button>`).join('');
+  document.getElementById('vlist').innerHTML = (html || '<div class="small muted">No vacancies yet. Create one in <a href="/static/admin.html">Admin</a>.</div>') + `
+    <button class="vitem ${current === 'unassigned' ? 'active' : ''}" onclick="select('unassigned')">
+      <div class="code">INBOX</div><div class="t">Unassigned CVs</div>
+      <div class="small muted">${vacancies._unassigned || 0} need a vacancy</div>
+    </button>`;
+}
+
+// ---- multi-select
+const picked = new Set();
+function pick(id, on) { on ? picked.add(id) : picked.delete(id); updateBulk(); renderRows(); }
+function selectAll(on) { apps.filter(a => a.status === 'scored').forEach(a => on ? picked.add(a.id) : picked.delete(a.id)); updateBulk(); renderRows(); }
+function clearSel() { picked.clear(); updateBulk(); renderRows(); }
+function updateBulk() {
+  const scored = apps.filter(a => a.status === 'scored');
+  document.getElementById('bulkbar').classList.toggle('on', picked.size > 0);
+  document.getElementById('bulkCount').textContent = `${picked.size} selected`;
+  const all = document.getElementById('selAll');
+  all.checked = scored.length > 0 && scored.every(a => picked.has(a.id));
+  all.indeterminate = picked.size > 0 && !all.checked;
+  document.getElementById('bulkConfirm').innerHTML = '';
+}
+function bulkAsk(decision) {
+  const n = picked.size, label = { shortlisted: 'Shortlist', rejected: 'Reject', pending: 'Reset' }[decision];
+  const newShort = apps.filter(a => picked.has(a.id) && a.decision !== 'shortlisted' && !a.wa_message_id).length;
+  const wa = decision === 'shortlisted' && waCfg.configured && waCfg.wa_auto_send && newShort
+    ? ` <b>${newShort} WhatsApp interview invite${newShort > 1 ? 's' : ''} will be sent.</b>` : '';
+  document.getElementById('bulkConfirm').innerHTML = `<div class="callout" style="margin-top:8px">
+    ${label} ${n} candidate${n > 1 ? 's' : ''}?${wa}
+    <span class="btns" style="display:inline-flex;margin-left:8px"><button class="btn sm" onclick="bulkDo('${decision}')">Yes, ${label.toLowerCase()} ${n}</button>
+    <button class="btn ghost sm" onclick="document.getElementById('bulkConfirm').innerHTML=''">Cancel</button></span></div>`;
+}
+async function bulkDo(decision) {
+  document.getElementById('bulkConfirm').innerHTML = '<div class="small muted" style="margin-top:8px">Working…</div>';
+  try {
+    const r = { changed: 0, whatsapp_sent: 0, whatsapp_failed: [] }, all = [...picked];
+    for (let i = 0; i < all.length; i += 20) {
+      const part = await api('/api/applications/bulk', { method: 'POST', body: { ids: all.slice(i, i + 20), decision } });
+      r.changed += part.changed; r.whatsapp_sent += part.whatsapp_sent; r.whatsapp_failed.push(...part.whatsapp_failed);
+    }
+    let msg = `${r.changed} candidate${r.changed === 1 ? '' : 's'} ${decision === 'pending' ? 'reset' : decision}`;
+    if (r.whatsapp_sent) msg += ` · ${r.whatsapp_sent} WhatsApp invite${r.whatsapp_sent > 1 ? 's' : ''} sent`;
+    if (r.whatsapp_failed.length) msg += ` · ${r.whatsapp_failed.length} invite${r.whatsapp_failed.length > 1 ? 's' : ''} not sent (open the candidate to see why)`;
+    toast(msg, 7000);
+    picked.clear();
+  } catch (e) { toast(e.message, 6000); }
+  await refresh(); updateBulk();
+}
+
+function select(id) {
+  current = id; localStorage.setItem('cvs_current', id); picked.clear();
+  const v = vacancies.find(x => x.id === id);
+  document.getElementById('pageTitle').textContent = v ? `${v.code} · ${v.title}` : 'Unassigned CVs';
+  ['exportAll', 'exportShort'].forEach(b => document.getElementById(b).style.display = v ? '' : 'none');
+  if (v) {
+    document.getElementById('exportAll').href = `/api/export.csv?vacancy_id=${v.id}`;
+    document.getElementById('exportShort').href = `/api/export.csv?vacancy_id=${v.id}&only=shortlisted`;
+  }
+  renderVacancies(); loadApps();
+}
+
+async function loadApps() {
+  const p = new URLSearchParams();
+  if (current === 'unassigned') p.set('unassigned', 'true'); else p.set('vacancy_id', current);
+  for (const [k, id] of [['recommendation', 'fRec'], ['decision', 'fDecision'], ['status', 'fStatus'], ['q', 'fQ']]) {
+    const val = document.getElementById(id).value; if (val) p.set(k, val);
+  }
+  apps = await api('/api/applications?' + p);
+  const ids = new Set(apps.filter(a => a.status === 'scored').map(a => a.id));
+  [...picked].forEach(id => { if (!ids.has(id)) picked.delete(id); });
+  renderStats(); renderRows(); updateBulk();
+}
+
+function renderStats() {
+  const v = vacancies.find(x => x.id === current);
+  const c = (f) => apps.filter(f).length;
+  const tiles = v ? [
+    ['CVs received', v.total], ['AI shortlist', v.shortlist], ['Approved by you', v.approved], ['Waiting to screen', v.pending],
+  ] : [['Unassigned', apps.length], ['Errors', c(a => a.status === 'error')], ['', ''], ['', '']];
+  document.getElementById('stats').innerHTML = tiles.filter(t => t[0]).map(([l, n]) => `<div class="stat"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
+}
+
+function renderRows() {
+  const tb = document.getElementById('rows');
+  if (!apps.length) {
+    tb.innerHTML = `<tr><td colspan="8" class="empty">${current === 'unassigned'
+      ? 'Nothing here. CVs land here when the email has no job code and the AI could not match a vacancy.'
+      : 'No CVs yet. Click <b>Check mailboxes &amp; screen</b> or <b>Upload CVs</b>.'}</td></tr>`;
+    return;
+  }
+  let rank = 0;
+  tb.innerHTML = apps.map(a => {
+    const scored = a.status === 'scored';
+    if (scored) rank++;
+    const name = a.candidate_name || a.from_name || a.attachment_name;
+    const contact = [a.candidate_email || a.from_email, a.candidate_phone].filter(Boolean).join(' · ');
+    return `<tr class="clickable ${a.id === openId || picked.has(a.id) ? 'selected' : ''}" onclick="openDrawer(${a.id})">
+      <td onclick="event.stopPropagation()">${scored ? `<input type="checkbox" aria-label="Select ${esc(name)}" ${picked.has(a.id) ? 'checked' : ''} onchange="pick(${a.id}, this.checked)">` : ''}</td>
+      <td class="muted">${scored ? rank : ''}</td>
+      <td><b style="color:var(--a8-deep)">${esc(name)}</b><div class="small muted">${esc(contact)}</div>
+        ${current === 'unassigned' ? `<div class="small muted">${esc(a.subject || a.attachment_name || '')}</div>` : ''}</td>
+      <td>${scored ? `<div class="score">${Math.round(a.score)}</div><div class="bar"><i style="width:${a.score}%"></i></div>` : pill(a.status)}</td>
+      <td>${scored ? (a.must_haves_met ? '<span class="pill ok">Met</span>' : '<span class="pill bad">Not met</span>') : ''}</td>
+      <td>${pill(a.recommendation)}</td>
+      <td>${scored ? pill(a.decision) : ''}${a.wa_status ? '<div style="margin-top:4px">' + waPill(a.wa_status) + '</div>' : ''}</td>
+      <td class="small muted">${fmtDate(a.received_at)}</td>
+    </tr>`;
+  }).join('');
+}
+
+// ---- drawer
+async function openDrawer(id) {
+  openId = id;
+  const a = await api('/api/applications/' + id);
+  window._openApp = a;
+  const vacOpts = vacancies.map(v => `<option value="${v.id}" ${v.id === a.vacancy_id ? 'selected' : ''}>${esc(v.code)} · ${esc(v.title)}</option>`).join('');
+  const name = a.candidate_name || a.from_name || a.attachment_name;
+  document.getElementById('drawer').innerHTML = `
+    <div class="drawer-head">
+      <div style="display:flex;justify-content:space-between;gap:12px">
+        <div>
+          <div class="eyebrow" style="color:var(--a8-lilac)">${esc(a.vacancy_code || 'Unassigned')}</div>
+          <h2>${esc(name)}</h2>
+          <div class="small" style="color:#E2CCF2">${esc([a.candidate_email || a.from_email, a.candidate_phone].filter(Boolean).join(' · '))}</div>
+        </div>
+        <button class="x" style="color:#fff" onclick="closeDrawer()">×</button>
+      </div>
+      ${a.status === 'scored' ? `<div style="display:flex;gap:16px;align-items:center;margin-top:12px">
+        <div style="font:700 34px var(--font-head);color:#fff">${Math.round(a.score)}<span style="font-size:15px;color:var(--a8-lilac)"> / 100</span></div>
+        <div>${pill(a.recommendation)} ${a.must_haves_met ? '<span class="pill ok">Must-haves met</span>' : '<span class="pill bad">Must-haves not met</span>'}
+        <div class="small" style="color:#D6C3E6;margin-top:4px">Threshold ${a.threshold}</div></div></div>` : ''}
+    </div>
+    <div class="drawer-body">
+      ${a.status === 'error' ? `<div class="callout bad" style="margin-bottom:14px"><b>Could not screen:</b> ${esc(a.error)}</div>` : ''}
+      ${a.status === 'scored' ? `
+        <div class="card" style="margin-bottom:14px">
+          <div class="eyebrow">Your decision</div>
+          <div class="btns" style="margin:6px 0 10px">
+            <button class="btn ${a.decision === 'shortlisted' ? '' : 'subtle'}" onclick="decide(${a.id},'shortlisted')">✓ Shortlist for interview</button>
+            <button class="btn ${a.decision === 'rejected' ? 'danger' : 'subtle'}" onclick="decide(${a.id},'rejected')">Reject</button>
+            ${a.decision !== 'pending' ? `<button class="btn ghost sm" onclick="decide(${a.id},'pending')">Undo</button>` : ''}
+          </div>
+          <textarea id="notes" placeholder="Notes for the team (optional)" onblur="saveNotes(${a.id})">${esc(a.notes)}</textarea>
+        </div>
+        ${a.decision === 'shortlisted' ? waCard(a) : ''}
+        <div class="eyebrow">Summary</div>
+        <p style="margin:4px 0 14px;color:var(--a8-strong)">${esc(a.summary)}</p>
+        <div class="row2" style="margin-bottom:14px">
+          <div><div class="eyebrow">Strengths</div><ul class="list">${a.strengths.map(s => `<li>${esc(s)}</li>`).join('') || '<li class="muted">—</li>'}</ul></div>
+          <div><div class="eyebrow">Gaps</div><ul class="list">${a.gaps.map(s => `<li>${esc(s)}</li>`).join('') || '<li class="muted">—</li>'}</ul></div>
+        </div>
+        <div class="eyebrow" style="margin-bottom:6px">Score breakdown</div>
+        ${a.breakdown.map(b => `
+          <div class="crit">
+            <div class="crit-head"><span>${esc(b.name)} ${b.must_have ? `<span class="pill ${b.met ? 'ok' : 'bad'}">Must-have · ${b.met ? 'met' : 'not met'}</span>` : ''}</span>
+              <span>${b.score}/10 <span class="muted small">× ${b.weight}</span></span></div>
+            <div class="bar" style="width:100%"><i style="width:${b.score * 10}%"></i></div>
+            <div class="small" style="margin-top:6px">${esc(b.evidence)}</div>
+          </div>`).join('')}
+      ` : ''}
+      <div class="card" style="margin-top:14px">
+        <div class="eyebrow">CV &amp; application</div>
+        <div class="small" style="margin:6px 0 10px">
+          <a href="/api/applications/${a.id}/file" target="_blank">Open CV: ${esc(a.attachment_name)}</a><br>
+          ${a.source === 'email' ? `From: ${esc(a.from_name)} &lt;${esc(a.from_email)}&gt;<br>Subject: ${esc(a.subject)}<br>Received: ${fmtDate(a.received_at)}` : 'Uploaded manually'}
+          ${a.screened_at ? `<br>Screened: ${fmtDate(a.screened_at)}` : ''}
+        </div>
+        <div class="field"><label>Vacancy</label>
+          <select onchange="moveTo(${a.id}, this.value)"><option value="">— Choose vacancy —</option>${vacOpts}</select>
+          <div class="hint">Changing the vacancy clears the score so it can be screened against the new matrix.</div></div>
+        <div class="btns">
+          ${a.vacancy_id ? `<button class="btn subtle sm" onclick="rescreen(${a.id})">${a.status === 'scored' ? 'Re-screen' : 'Screen now'}</button>` : ''}
+          <button class="btn danger sm" onclick="removeApp(${a.id})">Delete CV</button>
+        </div>
+      </div>
+    </div>`;
+  document.getElementById('drawer').classList.add('open');
+  document.getElementById('drawerBg').classList.add('open');
+  renderRows();
+}
+function waText(a) {
+  const when = document.getElementById('waWhen')?.value ?? (a.interview_time || a.interview_when || '');
+  const name = a.candidate_name || a.from_name || '';
+  const v = { name: name || '…', job: a.vacancy_title || '…', date_time: when || '…', place: a.interview_where || waCfg.wa_place || '…',
+    booking_link: a.booking_link || waCfg.wa_booking_link || '…', address: waCfg.wa_address || '…',
+    location_link: a.location_link || waCfg.wa_location_link || '…' };
+  return (waCfg.active_text || '').replace(/\{(\w+)\}/g, (m, k) => v[k] ?? m);
+}
+function waCard(a) {
+  const sent = !!a.wa_message_id;
+  return `<div class="card" style="margin-bottom:14px;border-color:#A8E6BE">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <div class="eyebrow" style="color:#128C7E">WhatsApp interview invite</div>${waPill(a.wa_status)}</div>
+    ${!waCfg.configured ? `<div class="callout small" style="margin:8px 0">WhatsApp isn't set up yet. Add your HR number in <a href="/static/admin.html">Admin → WhatsApp invites</a>.</div>` : ''}
+    ${a.wa_status === 'failed' ? `<div class="callout bad small" style="margin:8px 0">${esc(a.wa_error)}</div>` : ''}
+    ${a.wa_reply ? `<div class="small" style="margin:8px 0"><b>Candidate replied:</b> ${esc(a.wa_reply)}</div>` : ''}
+    <div class="row2" style="margin-top:8px">
+      <div class="field"><label>Candidate WhatsApp</label><input id="waPhone" value="${esc(a.candidate_phone || '')}" placeholder="077 123 4567"></div>
+      ${!(waCfg.active_text || '').includes('{date_time}') && (waCfg.active_text || '').includes('{booking_link}')
+        ? `<div class="field"><label>Booking link</label><div class="small" style="padding-top:8px;word-break:break-all">${(a.booking_link || waCfg.wa_booking_link) ? `<a href="${esc(a.booking_link || waCfg.wa_booking_link)}" target="_blank" rel="noopener">${esc(a.booking_link || waCfg.wa_booking_link)}</a>` : '<span style="color:var(--bad)">Not set. Add it in Admin → WhatsApp invites.</span>'}</div></div>`
+        : ''}<div class="field" ${!(waCfg.active_text || '').includes('{date_time}') ? 'hidden' : ''}><label>Interview date &amp; time</label><input id="waWhen" value="${esc(a.interview_time || a.interview_when || '')}" placeholder="Mon 5 Jan, 10:00 am" oninput="document.getElementById('waPrev').textContent = waText(window._openApp)"></div>
+    </div>
+    <div style="background:#E7FFDB;border-radius:10px;padding:10px 12px;color:#111B21;font-size:14px" id="waPrev">${esc(waText(a))}</div>
+    <div class="btns" style="margin-top:10px">
+      <button class="btn" style="background:#128C7E;border-color:#128C7E" onclick="sendWA(${a.id}, this)" ${waCfg.configured ? '' : 'disabled'}>${sent ? 'Send again' : 'Send WhatsApp invite'}</button>
+      ${a.wa_sent_at ? `<span class="small muted">Sent ${fmtDate(a.wa_sent_at)} to +${esc(a.wa_to)}</span>` : ''}
+    </div></div>`;
+}
+async function sendWA(id, btn) {
+  btn.disabled = true; btn.textContent = 'Sending…';
+  const body = { phone: document.getElementById('waPhone').value, interview_time: document.getElementById('waWhen').value };
+  try {
+    await api('/api/applications/' + id, { method: 'PATCH', body: { candidate_phone: body.phone, interview_time: body.interview_time } });
+    await api(`/api/applications/${id}/whatsapp`, { method: 'POST', body });
+    toast('WhatsApp invite sent'); 
+  } catch (e) { toast(e.message, 7000); }
+  await refresh(); openDrawer(id);
+}
+function closeDrawer() {
+  openId = null;
+  document.getElementById('drawer').classList.remove('open');
+  document.getElementById('drawerBg').classList.remove('open');
+  renderRows();
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+
+async function decide(id, decision) {
+  const r = await api('/api/applications/' + id, { method: 'PATCH', body: { decision } });
+  toast(decision === 'shortlisted'
+    ? (r.whatsapp_result === 'sent' ? 'Shortlisted. WhatsApp invite sent.' : r.whatsapp_result ? 'Shortlisted. WhatsApp ' + r.whatsapp_result : 'Shortlisted for interview')
+    : decision === 'rejected' ? 'Rejected' : 'Decision cleared', 6000);
+  await refresh(); openDrawer(id);
+}
+async function saveNotes(id) {
+  await api('/api/applications/' + id, { method: 'PATCH', body: { notes: document.getElementById('notes').value } });
+}
+async function moveTo(id, vid) {
+  if (!vid) return;
+  await api('/api/applications/' + id, { method: 'PATCH', body: { vacancy_id: +vid } });
+  toast('Moved. Click "Screen now" to score it.'); await refresh(); openDrawer(id);
+}
+async function rescreen(id) {
+  try { await api('/api/screen', { method: 'POST', body: { ids: [id] } }); toast('Screening…'); pollJob(); }
+  catch (e) { toast(e.message, 5000); }
+}
+async function removeApp(id) {
+  if (!confirm('Delete this CV and its results? This cannot be undone.')) return;
+  await api('/api/applications/' + id, { method: 'DELETE' }); closeDrawer(); refresh(); toast('Deleted');
+}
+
+// ---- actions
+async function fetchMail() {
+  try { await api('/api/fetch?screen_after=true', { method: 'POST' }); pollJob(); }
+  catch (e) { toast(e.message, 5000); }
+}
+async function screenWaiting() {
+  try {
+    const body = current === 'unassigned' ? { auto_assign: true } : { vacancy_id: current, include_errors: true };
+    const r = await api('/api/screen', { method: 'POST', body });
+    if (!r.started) toast(r.message); else pollJob();
+  } catch (e) { toast(e.message, 5000); }
+}
+
+function pollJob() {
+  clearTimeout(polling);
+  api('/api/job').then(j => {
+    const box = document.getElementById('progress');
+    document.getElementById('btnFetch').disabled = document.getElementById('btnScreen').disabled = j.running;
+    if (j.running) {
+      box.style.display = 'flex';
+      document.getElementById('progressMsg').textContent = j.message;
+      document.getElementById('progressBar').style.width = (j.total ? 100 * j.done / j.total : 5) + '%';
+      document.getElementById('progressCount').textContent = j.total ? `${j.done} / ${j.total}` : '';
+      if (j.done !== window._lastDone) { window._lastDone = j.done; refresh(); }
+      runSteps();
+      polling = setTimeout(pollJob, 2500);
+    } else {
+      box.style.display = 'none';
+      if (lastJobRunning) { toast(j.message, 5000); refresh(); }
+    }
+    lastJobRunning = j.running;
+  }).catch(() => { polling = setTimeout(pollJob, 4000); });
+}
+// The server does the work in short pieces; any open Screening page keeps asking for the next one.
+let stepping = 0;
+async function runSteps() {
+  while (stepping < 3) {
+    stepping++;
+    api('/api/job/step', { method: 'POST' }).then(r => r.worked && r.job.running, () => false)
+      .then(more => { stepping--; if (more) runSteps(); });
+  }
+}
+async function refresh() { await loadVacancies(); await loadApps(); }
+
+// ---- upload
+const MAX_UPLOAD = 4 * 1024 * 1024;
+let upFiles = [];
+function openUpload() {
+  upFiles = []; document.getElementById('upList').textContent = '';
+  document.getElementById('upVac').innerHTML = '<option value="">Let the AI decide (unassigned)</option>' +
+    vacancies.filter(v => v.status === 'open').map(v => `<option value="${v.id}" ${v.id === current ? 'selected' : ''}>${esc(v.code)} · ${esc(v.title)}</option>`).join('');
+  document.getElementById('upModal').classList.add('open');
+}
+const drop = document.getElementById('drop'), fin = document.getElementById('upFiles');
+drop.onclick = () => fin.click();
+fin.onchange = () => setFiles(fin.files);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); setFiles(e.dataTransfer.files); };
+function setFiles(fl) { upFiles = [...fl]; document.getElementById('upList').textContent = upFiles.map(f => f.name).join(', '); }
+async function doUpload() {
+  if (!upFiles.length) return toast('Choose at least one file.');
+  const big = upFiles.filter(f => f.size > MAX_UPLOAD);
+  if (big.length) return toast(`Too large (4 MB is the limit): ${big.map(f => f.name).join(', ')}`, 7000);
+  const vid = document.getElementById('upVac').value;
+  const btn = document.getElementById('upBtn'); btn.disabled = true;
+  try {
+    const r = { added: 0 };
+    while (upFiles.length) {   // one request per file, to stay under Vercel's size limit
+      const fd = new FormData();
+      if (vid) fd.append('vacancy_id', vid);
+      fd.append('files', upFiles[0]);
+      r.added += (await api('/api/upload', { method: 'POST', body: fd })).added;
+      upFiles.shift();
+    }
+    document.getElementById('upModal').classList.remove('open');
+    toast(`Uploaded ${r.added} CV(s)`);
+    await refresh();
+    if (document.getElementById('upScreen').checked && r.added) {
+      const res = await api('/api/screen', { method: 'POST', body: vid ? { vacancy_id: +vid } : { auto_assign: true } });
+      if (res.started) pollJob();
+    }
+  } catch (e) { toast(e.message, 5000); } finally { btn.disabled = false; }
+}
+
+init();
+</script>
+</body>
+</html>

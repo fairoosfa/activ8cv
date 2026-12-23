@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin · Activ8 CV Screener</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Montserrat:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/static/index.html"><span class="tab">activ8</span> CV Screener</a>
+  <nav class="nav">
+    <a href="/static/index.html">Screening</a>
+    <a href="/static/admin.html" class="active">Admin</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow">Admin</div>
+      <h1>Set up vacancies and mailboxes.</h1>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button data-tab="vacancies" class="active">Vacancies &amp; scoring matrices</button>
+    <button data-tab="mailboxes">CV mailboxes</button>
+    <button data-tab="whatsapp">WhatsApp invites</button>
+  </div>
+
+  <!-- Vacancies -->
+  <section id="tab-vacancies">
+    <div class="toolbar">
+      <button class="btn" onclick="openVacancy()">+ New vacancy</button>
+      <span class="muted small">Applicants should put the job code in their email subject, e.g. <b>CSA-01 – Your Name</b>.</span>
+    </div>
+    <div class="card" style="padding:0">
+      <table>
+        <thead><tr><th>Code</th><th>Vacancy</th><th>Matrix</th><th>Threshold</th><th>Mailbox</th><th>CVs</th><th>Status</th><th></th></tr></thead>
+        <tbody id="vacRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Mailboxes -->
+  <section id="tab-mailboxes" style="display:none">
+    <div class="toolbar">
+      <button class="btn" onclick="openMailbox()">+ Add mailbox</button>
+    </div>
+    <div class="card" style="padding:0">
+      <table>
+        <thead><tr><th>Name</th><th>Address</th><th>Server</th><th>Folder</th><th>Last checked</th><th>Status</th><th></th></tr></thead>
+        <tbody id="mbRows"></tbody>
+      </table>
+    </div>
+    <div class="callout" style="margin-top:16px">
+      <b>How to connect a mailbox</b><br>
+      <b>Gmail / Google Workspace:</b> server <code>imap.gmail.com</code>, port 993. Turn on 2-Step Verification, then create an
+      <b>App password</b> (Google Account → Security → App passwords) and use it here, not your normal password.<br>
+      <b>Microsoft 365 / Outlook:</b> server <code>outlook.office365.com</code>, port 993. Your IT admin must allow IMAP for the mailbox.<br>
+      <b>cPanel / other hosts:</b> use the IMAP server and port your host gives you.<br>
+      The screener only <b>reads</b> the mailbox. It does not mark emails as read, move or delete them. Passwords are stored encrypted.
+    </div>
+  </section>
+</main>
+
+  <!-- WhatsApp -->
+  <section id="tab-whatsapp" style="display:none">
+    <div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start">
+      <div>
+      <form class="card" id="waForm" onsubmit="saveWA(event)">
+        <div class="eyebrow">WhatsApp Cloud API</div>
+        <h2 style="margin-bottom:6px">Connect your HR number.</h2>
+        <p class="small muted" style="margin-top:0">Copy these from <b>developers.facebook.com → your app → WhatsApp → API Setup</b>. <span id="w_status"></span></p>
+        <div class="row2">
+          <div class="field"><label for="w_num">HR WhatsApp number</label><input id="w_num" placeholder="+94 77 123 4567"></div>
+          <div class="field"><label for="w_pid">Phone number ID</label><input id="w_pid" inputmode="numeric" placeholder="e.g. 1234567890123456"><div class="hint">The long ID under the number, not the number itself.</div></div>
+        </div>
+        <div class="row2">
+          <div class="field"><label for="w_waba">WhatsApp Business Account ID</label><input id="w_waba" inputmode="numeric"><div class="hint">Needed to send your message template to Meta for approval.</div></div>
+          <div class="field"><label for="w_ver">Graph API version</label><input id="w_ver" placeholder="v23.0"></div>
+        </div>
+        <div class="row2">
+          <div class="field"><label for="w_token">Access token</label><input id="w_token" type="password" autocomplete="new-password"><div class="hint" id="w_token_hint"></div></div>
+          <div class="field"><label for="w_secret">App secret (optional)</label><input id="w_secret" type="password" autocomplete="new-password"><div class="hint" id="w_secret_hint">Lets the app check that delivery updates really come from Meta.</div></div>
+        </div>
+        <div class="row3">
+          <div class="field"><label for="w_tpl">Template in use</label><input id="w_tpl"><div class="hint">Set automatically once Meta approves your message.</div></div>
+          <div class="field"><label for="w_lang">Template language</label><input id="w_lang"></div>
+          <div class="field"><label for="w_cc">Country code</label><input id="w_cc" inputmode="numeric"><div class="hint">077… becomes +9477…</div></div>
+        </div>
+        <div class="field"><label for="w_params">Template type</label>
+          <select id="w_params" onchange="tplHint()">
+            <option value="4">Our interview message (with name, job, time, place)</option>
+            <option value="0">No variables (e.g. Meta's hello_world, for testing)</option>
+          </select><div class="hint" id="w_params_hint"></div></div>
+        <label style="display:flex;gap:8px;align-items:center;font-weight:400;margin:4px 0 14px"><input type="checkbox" id="w_auto" style="width:auto"> Send the invite automatically when a recruiter shortlists a candidate</label>
+        <div class="btns"><button class="btn">Save settings</button><button type="button" class="btn subtle" onclick="checkWA(this)">Check connection</button></div>
+        <div id="w_check" class="small" style="margin-top:10px"></div>
+        <div style="border-top:1px solid var(--a8-border);margin-top:16px;padding-top:14px">
+          <label for="w_test">Send a test message to your own phone</label>
+          <div class="btns"><input id="w_test" placeholder="077 123 4567" style="max-width:220px"><button type="button" class="btn subtle" onclick="testWA(this)">Send test</button></div>
+        </div>
+      </form>
+      <div class="card">
+        <div class="eyebrow">Delivery updates (after hosting)</div>
+        <p class="small" style="margin-top:4px">To see Delivered, Read and the candidate's reply, add this webhook in your Meta app once the screener is on a public https address:</p>
+        <div class="small">Callback URL: <code id="w_hook"></code><br>Verify token: <code id="w_verify"></code></div>
+      </div>
+      </div>
+      <div>
+        <form class="card" id="waDetails" onsubmit="saveDetails(event)">
+          <div class="eyebrow">Message details</div>
+          <h2 style="margin-bottom:6px">What goes into each invite.</h2>
+          <p class="small muted" style="margin-top:0">Change these any time. They take effect on the next invite, with no Meta approval needed. A vacancy can set its own place, booking link and location link.</p>
+          <div class="field"><label for="w_addr">Office address</label><input id="w_addr" placeholder="No. 10, Galle Road, Colombo 03"></div>
+          <div class="field"><label for="w_place">Interview place</label><input id="w_place" placeholder="Activ8 Asia, 3rd floor, Colombo 03 / Teams link"></div>
+          <div class="field"><label for="w_loc">Location link (map)</label><input id="w_loc" type="url" placeholder="https://maps.app.goo.gl/…"><div class="hint">In Google Maps, find the office, tap <b>Share</b>, then <b>Copy link</b>.</div></div>
+          <div class="field"><label for="w_book">Calendar booking link</label><input id="w_book" type="url" placeholder="https://calendar.app.google/…"><div class="hint">Google Calendar appointment schedule, Microsoft Bookings or Calendly page where candidates pick a slot.</div></div>
+          <div class="btns"><button class="btn">Save details</button></div>
+        </form>
+        <div class="card">
+          <div class="eyebrow">Message template</div>
+          <h2 style="margin-bottom:6px">Edit the invite message.</h2>
+          <p class="small muted" style="margin-top:0">Click a field to insert it where your cursor is. It's filled in for each candidate.</p>
+          <div class="btns" style="margin-bottom:8px" id="w_chips"></div>
+          <textarea id="w_text" rows="6" oninput="waDirty = true; previewWA()"></textarea>
+          <div class="hint" id="w_len"></div>
+          <label style="margin-top:12px">Preview</label>
+          <div style="background:#E7FFDB;border-radius:4px 12px 12px 12px;padding:12px 14px;color:#111B21;font-size:14px;white-space:pre-wrap" id="w_preview"></div>
+          <div class="btns" style="margin-top:12px">
+            <button type="button" class="btn" onclick="saveText()">Save message</button>
+            <button type="button" class="btn subtle" id="w_submit" onclick="submitText(this)">Send to Meta for approval</button>
+            <button type="button" class="btn ghost sm" onclick="resetText()">Reset to default</button>
+            <button type="button" class="btn ghost sm" onclick="useBooking()">Use booking-link version</button>
+          </div>
+          <div id="w_tstate" style="margin-top:14px"></div>
+          <details style="margin-top:10px"><summary class="small">Setting it up in Meta by hand instead</summary>
+            <p class="small">In WhatsApp Manager create a <b>Utility</b> template with this body, then enter its name under <b>Template in use</b>:</p>
+            <code id="w_sample" style="display:block;white-space:pre-wrap"></code></details>
+        </div>
+        <div class="card">
+          <div class="eyebrow">Saved templates</div>
+          <h2 style="margin-bottom:6px">Reuse a message you've used before.</h2>
+          <p class="small muted" style="margin-top:0">Every message you send to Meta is kept here. Pick an approved one to use it for invites straight away, with no new approval. <b>Edit a copy</b> loads it into the editor above.</p>
+          <div id="w_lib"><p class="small muted">Loading…</p></div>
+          <div class="btns" style="margin-top:8px"><button type="button" class="btn ghost sm" onclick="refreshLib(this)">Check approval status</button></div>
+        </div>
+        <div class="callout small">WhatsApp only lets a business start a chat with a message Meta has approved. When you change the text, send it for approval: invites keep using the last approved message until the new one is approved (usually minutes, sometimes up to a day). Only message candidates who agreed to be contacted on WhatsApp.</div>
+      </div>
+    </div>
+  </section>
+
+<!-- Vacancy editor -->
+<div class="modal-bg" id="vacModal">
+  <div class="modal">
+    <div class="eyebrow" id="vacEyebrow">New vacancy</div>
+    <h2 style="margin-bottom:16px">Vacancy and scoring matrix.</h2>
+    <form id="vacForm" onsubmit="saveVacancy(event)">
+      <input type="hidden" id="v_id">
+      <div class="row3">
+        <div class="field"><label>Job code</label><input id="v_code" required placeholder="CSA-01"><div class="hint">Used to match emails to this vacancy.</div></div>
+        <div class="field" style="grid-column:span 2"><label>Job title</label><input id="v_title" required placeholder="Customer Support Agent"></div>
+      </div>
+      <div class="field"><label>Job description (optional, helps the AI understand the role)</label><textarea id="v_desc" rows="3"></textarea></div>
+      <div class="row2">
+        <div class="field"><label>Default interview date &amp; time</label><input id="v_iwhen" placeholder="Monday 5 Jan, 10:00 am"><div class="hint">Used in the WhatsApp invite. Can be changed per candidate.</div></div>
+        <div class="field"><label>Interview place or link</label><input id="v_iwhere" placeholder="Blank = default from WhatsApp settings"></div>
+      </div>
+      <div class="field"><label>Booking link (optional)</label><input id="v_book" type="url" placeholder="Blank = default from WhatsApp settings"><div class="hint">A page where candidates pick a free interview slot themselves: a Google Calendar appointment schedule, Microsoft Bookings or Calendly link. Add <b>booking link</b> to the WhatsApp message to send it.</div></div>
+      <div class="field"><label>Location link (optional)</label><input id="v_loc" type="url" placeholder="Blank = default from WhatsApp settings"><div class="hint">Google Maps link to where this interview happens, if it's not the usual office.</div></div>
+      <div class="row3">
+        <div class="field"><label>Shortlist threshold (0–100)</label><input id="v_threshold" type="number" min="0" max="100" value="70"></div>
+        <div class="field"><label>Receives CVs at</label><select id="v_mailbox"></select><div class="hint">Optional. If this is the only open vacancy on a mailbox, CVs without a code go here.</div></div>
+        <div class="field"><label>Status</label><select id="v_status"><option value="open">Open</option><option value="closed">Closed</option></select></div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 10px">
+        <div><div class="eyebrow">Scoring matrix</div><span class="small muted">Weights are relative. Total: <b id="wTotal">0</b></span></div>
+        <div class="btns">
+          <select id="tpl" onchange="applyTemplate(this.value)" style="width:auto">
+            <option value="">Start from a template…</option>
+            <option value="csa">Customer Support Agent</option>
+            <option value="tl">Team Leader</option>
+            <option value="admin">Admin / Back office</option>
+          </select>
+          <button type="button" class="btn subtle sm" onclick="addCrit()">+ Criterion</button>
+        </div>
+      </div>
+      <div class="crit-hdr"><div>Criterion</div><div>Weight</div><div>Must-have</div><div>What counts as evidence</div><div></div></div>
+      <div id="critRows"></div>
+
+      <div class="callout small" style="margin:12px 0">
+        A CV is <b>shortlisted</b> when every must-have is met and the weighted score reaches the threshold.
+        It is a <b>maybe</b> when must-haves are met and it is within 15 points of the threshold. Everything else is <b>reject</b>.
+        Your recruiters make the final decision.
+      </div>
+      <div class="btns" style="justify-content:flex-end">
+        <button type="button" class="btn ghost" onclick="closeModal('vacModal')">Cancel</button>
+        <button class="btn">Save vacancy</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Mailbox editor -->
+<div class="modal-bg" id="mbModal">
+  <div class="modal" style="width:min(620px,100%)">
+    <div class="eyebrow">CV mailbox</div>
+    <h2 style="margin-bottom:16px">Connect a mailbox.</h2>
+    <form onsubmit="saveMailbox(event)">
+      <input type="hidden" id="m_id">
+      <div class="row2">
+        <div class="field"><label>Name</label><input id="m_name" required placeholder="Careers inbox"></div>
+        <div class="field"><label>Email address</label><input id="m_email" required placeholder="careers@activ8.asia"></div>
+      </div>
+      <div class="row3">
+        <div class="field" style="grid-column:span 2"><label>IMAP server</label><input id="m_host" required placeholder="imap.gmail.com"></div>
+        <div class="field"><label>Port</label><input id="m_port" type="number" value="993"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Username</label><input id="m_user" required placeholder="usually the email address"></div>
+        <div class="field"><label>Password / app password</label><input id="m_pass" type="password" autocomplete="new-password"><div class="hint" id="m_pass_hint"></div></div>
+      </div>
+      <div class="row3">
+        <div class="field"><label>Folder</label><input id="m_folder" value="INBOX"></div>
+        <div class="field"><label>Look back (days)</label><input id="m_days" type="number" value="30" min="1"></div>
+        <div class="field"><label>Active</label><select id="m_active"><option value="1">Yes</option><option value="0">No</option></select></div>
+      </div>
+      <div class="btns" style="justify-content:flex-end">
+        <button type="button" class="btn ghost" onclick="closeModal('mbModal')">Cancel</button>
+        <button class="btn">Save mailbox</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="footer">Activ8 Asia · CV Screener · Admin</div>
+
+<script src="/static/common.js"></script>
+<script>
+let mailboxes = [], vacancies = [];
+
+const TEMPLATES = {
+  csa: [
+    ['English communication', 30, true, 'Studied or worked in English, client-facing roles, English test scores, well-written CV and email.'],
+    ['Customer service / BPO experience', 25, false, '0 = none, 5 = under 1 year, 10 = 2+ years in a contact centre, BPO or customer-facing role.'],
+    ['Education', 15, true, 'Passed G.C.E. A/L or higher (diploma or degree).'],
+    ['Computer & CRM skills', 15, false, 'Typing, MS Office, CRM or ticketing tools such as Zendesk, Freshdesk, Salesforce.'],
+    ['Shift flexibility', 15, false, 'Mentions night shifts, rotating shifts or weekend availability.'],
+  ],
+  tl: [
+    ['People leadership', 30, true, 'Has led or supervised a team (team lead, supervisor, shift lead) for 1+ year.'],
+    ['Contact centre / BPO experience', 25, true, '3+ years in a contact centre or BPO.'],
+    ['KPI & performance management', 20, false, 'Mentions KPIs, SLAs, AHT, CSAT, QA scores, coaching or performance reviews.'],
+    ['English communication', 15, true, 'Fluent written and spoken English evident in CV and email.'],
+    ['Reporting & tools', 10, false, 'Excel reporting, WFM tools, CRM dashboards.'],
+  ],
+  admin: [
+    ['Relevant admin experience', 30, false, 'Back office, data entry, documentation, HR or accounts admin roles.'],
+    ['Accuracy & attention to detail', 20, false, 'Mentions data entry accuracy, audits, error rates, reconciliations.'],
+    ['MS Office / Excel', 20, true, 'Excel (formulas, pivot tables), Word, Outlook.'],
+    ['Education', 15, true, 'G.C.E. A/L or higher.'],
+    ['English communication', 15, false, 'Clear written English in CV and email.'],
+  ],
+};
+
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('active', x === b));
+  ['vacancies', 'mailboxes', 'whatsapp'].forEach(t => document.getElementById('tab-' + t).style.display = t === b.dataset.tab ? '' : 'none');
+});
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+async function load() {
+  [mailboxes, vacancies] = await Promise.all([api('/api/mailboxes'), api('/api/vacancies')]);
+  renderVacancies(); renderMailboxes();
+}
+
+function renderVacancies() {
+  const tb = document.getElementById('vacRows');
+  if (!vacancies.length) { tb.innerHTML = `<tr><td colspan="8" class="empty">No vacancies yet. Click <b>+ New vacancy</b> to add one with its scoring matrix.</td></tr>`; return; }
+  tb.innerHTML = vacancies.map(v => `
+    <tr>
+      <td style="white-space:nowrap"><b style="color:var(--a8-violet)">${esc(v.code)}</b></td>
+      <td><b style="color:var(--a8-deep)">${esc(v.title)}</b></td>
+      <td class="small">${v.criteria.length ? v.criteria.length + ' criteria · ' + v.criteria.filter(c => c.must_have).length + ' must-have' : '<span class="pill error">No matrix</span>'}</td>
+      <td>${v.threshold}</td>
+      <td class="small">${esc(v.mailbox_name || '—')}</td>
+      <td class="small">${v.total} total · ${v.shortlist} shortlist</td>
+      <td>${pill(v.status)}</td>
+      <td class="btns" style="justify-content:flex-end">
+        <button class="btn subtle sm" onclick="openVacancy(${v.id})">Edit</button>
+        <button class="btn danger sm" onclick="deleteVacancy(${v.id})">Delete</button>
+      </td>
+    </tr>`).join('');
+}
+
+function renderMailboxes() {
+  const tb = document.getElementById('mbRows');
+  if (!mailboxes.length) { tb.innerHTML = `<tr><td colspan="7" class="empty">No mailboxes yet. Click <b>+ Add mailbox</b>.</td></tr>`; return; }
+  tb.innerHTML = mailboxes.map(m => `
+    <tr>
+      <td><b style="color:var(--a8-deep)">${esc(m.name)}</b></td>
+      <td>${esc(m.email)}</td>
+      <td class="small">${esc(m.imap_host)}:${m.imap_port}</td>
+      <td class="small">${esc(m.folder)}</td>
+      <td class="small">${fmtDate(m.last_checked) || 'Never'}</td>
+      <td>${!m.active ? pill('closed').replace('Closed', 'Off') : m.last_error ? `<span class="pill error" title="${esc(m.last_error)}">Error</span>` : '<span class="pill ok">Active</span>'}</td>
+      <td class="btns" style="justify-content:flex-end">
+        <button class="btn subtle sm" onclick="testMailbox(${m.id}, this)">Test</button>
+        <button class="btn subtle sm" onclick="openMailbox(${m.id})">Edit</button>
+        <button class="btn danger sm" onclick="deleteMailbox(${m.id})">Delete</button>
+      </td>
+    </tr>`).join('');
+}
+
+// ---- vacancy editor
+function critRow(c = {}) {
+  const d = document.createElement('div');
+  d.className = 'crit-row';
+  d.innerHTML = `
+    <input class="c-name" required placeholder="e.g. English communication" value="${esc(c.name || '')}">
+    <input class="c-weight" type="number" min="1" max="100" required value="${c.weight ?? 10}">
+    <label style="display:flex;gap:6px;align-items:center;font-weight:400;margin-top:8px"><input class="c-must" type="checkbox" ${c.must_have ? 'checked' : ''}> Must</label>
+    <textarea class="c-guide" rows="1" placeholder="What earns full marks?">${esc(c.guidance || '')}</textarea>
+    <button type="button" class="x" title="Remove" onclick="this.parentElement.remove();updateTotal()">×</button>`;
+  d.querySelector('.c-weight').oninput = updateTotal;
+  return d;
+}
+function addCrit(c) { document.getElementById('critRows').appendChild(critRow(c)); updateTotal(); }
+function updateTotal() {
+  const t = [...document.querySelectorAll('.c-weight')].reduce((s, i) => s + (+i.value || 0), 0);
+  document.getElementById('wTotal').textContent = t;
+}
+function applyTemplate(key) {
+  if (!key) return;
+  const rows = document.getElementById('critRows');
+  if (rows.children.length && !confirm('Replace the current criteria with this template?')) { document.getElementById('tpl').value = ''; return; }
+  rows.innerHTML = '';
+  TEMPLATES[key].forEach(([name, weight, must_have, guidance]) => addCrit({ name, weight, must_have, guidance }));
+  document.getElementById('tpl').value = '';
+}
+
+function openVacancy(id) {
+  const v = vacancies.find(x => x.id === id) || { code: '', title: '', description: '', threshold: 70, status: 'open', mailbox_id: null, criteria: [] };
+  document.getElementById('vacEyebrow').textContent = id ? 'Edit vacancy ' + v.code : 'New vacancy';
+  document.getElementById('v_id').value = id || '';
+  document.getElementById('v_code').value = v.code;
+  document.getElementById('v_title').value = v.title;
+  document.getElementById('v_desc').value = v.description;
+  document.getElementById('v_iwhen').value = v.interview_when || '';
+  document.getElementById('v_iwhere').value = v.interview_where || '';
+  document.getElementById('v_book').value = v.booking_link || '';
+  document.getElementById('v_loc').value = v.location_link || '';
+  document.getElementById('v_threshold').value = v.threshold;
+  document.getElementById('v_status').value = v.status;
+  document.getElementById('v_mailbox').innerHTML = '<option value="">Any mailbox</option>' +
+    mailboxes.map(m => `<option value="${m.id}" ${m.id === v.mailbox_id ? 'selected' : ''}>${esc(m.name)} (${esc(m.email)})</option>`).join('');
+  document.getElementById('critRows').innerHTML = '';
+  (v.criteria.length ? v.criteria : [{}]).forEach(c => addCrit(c));
+  document.getElementById('vacModal').classList.add('open');
+}
+
+async function saveVacancy(e) {
+  e.preventDefault();
+  const id = document.getElementById('v_id').value;
+  const criteria = [...document.querySelectorAll('#critRows .crit-row')].map(r => ({
+    name: r.querySelector('.c-name').value, weight: +r.querySelector('.c-weight').value,
+    must_have: r.querySelector('.c-must').checked, guidance: r.querySelector('.c-guide').value,
+  })).filter(c => c.name.trim());
+  if (!criteria.length) return toast('Add at least one criterion.');
+  const body = {
+    code: document.getElementById('v_code').value, title: document.getElementById('v_title').value,
+    description: document.getElementById('v_desc').value,
+    interview_when: document.getElementById('v_iwhen').value, interview_where: document.getElementById('v_iwhere').value, booking_link: document.getElementById('v_book').value, location_link: document.getElementById('v_loc').value, threshold: +document.getElementById('v_threshold').value,
+    status: document.getElementById('v_status').value,
+    mailbox_id: document.getElementById('v_mailbox').value ? +document.getElementById('v_mailbox').value : null, criteria,
+  };
+  try {
+    await api(id ? `/api/vacancies/${id}` : '/api/vacancies', { method: id ? 'PUT' : 'POST', body });
+    closeModal('vacModal'); toast('Vacancy saved'); load();
+  } catch (err) { toast(err.message, 5000); }
+}
+
+async function deleteVacancy(id) {
+  const v = vacancies.find(x => x.id === id);
+  if (!confirm(`Delete vacancy ${v.code}? Its CVs will move to Unassigned.`)) return;
+  await api(`/api/vacancies/${id}`, { method: 'DELETE' }); toast('Vacancy deleted'); load();
+}
+
+// ---- mailbox editor
+function openMailbox(id) {
+  const m = mailboxes.find(x => x.id === id) || { name: '', email: '', imap_host: 'imap.gmail.com', imap_port: 993, username: '', folder: 'INBOX', lookback_days: 30, active: true };
+  document.getElementById('m_id').value = id || '';
+  document.getElementById('m_name').value = m.name;
+  document.getElementById('m_email').value = m.email;
+  document.getElementById('m_host').value = m.imap_host;
+  document.getElementById('m_port').value = m.imap_port;
+  document.getElementById('m_user').value = m.username;
+  document.getElementById('m_pass').value = '';
+  document.getElementById('m_pass').required = !id;
+  document.getElementById('m_pass_hint').textContent = id ? 'Leave blank to keep the saved password.' : 'For Gmail, use an App password.';
+  document.getElementById('m_folder').value = m.folder;
+  document.getElementById('m_days').value = m.lookback_days;
+  document.getElementById('m_active').value = m.active ? '1' : '0';
+  document.getElementById('mbModal').classList.add('open');
+}
+document.getElementById('m_email').addEventListener('change', e => {
+  const u = document.getElementById('m_user'); if (!u.value) u.value = e.target.value;
+});
+
+async function saveMailbox(e) {
+  e.preventDefault();
+  const id = document.getElementById('m_id').value;
+  const body = {
+    name: document.getElementById('m_name').value, email: document.getElementById('m_email').value,
+    imap_host: document.getElementById('m_host').value.trim(), imap_port: +document.getElementById('m_port').value,
+    username: document.getElementById('m_user').value.trim(), password: document.getElementById('m_pass').value || null,
+    folder: document.getElementById('m_folder').value || 'INBOX', lookback_days: +document.getElementById('m_days').value,
+    active: document.getElementById('m_active').value === '1',
+  };
+  try {
+    const saved = await api(id ? `/api/mailboxes/${id}` : '/api/mailboxes', { method: id ? 'PUT' : 'POST', body });
+    closeModal('mbModal'); await load();
+    toast('Mailbox saved. Testing connection…');
+    const r = await api(`/api/mailboxes/${saved.id}/test`, { method: 'POST' });
+    toast(r.message, 6000);
+  } catch (err) { toast(err.message, 5000); }
+}
+
+async function testMailbox(id, btn) {
+  btn.disabled = true; btn.textContent = 'Testing…';
+  try { const r = await api(`/api/mailboxes/${id}/test`, { method: 'POST' }); toast((r.ok ? '✓ ' : '✗ ') + r.message, 6000); }
+  finally { btn.disabled = false; btn.textContent = 'Test'; }
+}
+
+async function deleteMailbox(id) {
+  if (!confirm('Remove this mailbox? CVs already collected stay.')) return;
+  await api(`/api/mailboxes/${id}`, { method: 'DELETE' }); toast('Mailbox removed'); load();
+}
+
+// ---- WhatsApp settings
+const $w = id => document.getElementById(id);
+const WA_EXAMPLE = { name: 'Nimal Perera', job: 'Customer Support Agent', date_time: 'Mon 5 Jan, 10:00 am', place: 'Activ8 Asia, Colombo 03', booking_link: 'https://calendar.app.google/AbCdEf123', address: 'No. 10, Galle Road, Colombo 03', location_link: 'https://maps.app.goo.gl/AbCdEf123' };
+const WA_DEFAULT = 'Hi {name}, thank you for applying for the {job} role at Activ8 Asia. We would like to invite you for an interview on {date_time} at {place}. Please reply YES to confirm, or CHANGE if you need another time.';
+let wa = {}, waDirty = false;
+async function loadWA() {
+  wa = await api('/api/whatsapp');
+  $w('w_num').value = wa.wa_business_number; $w('w_pid').value = wa.wa_phone_number_id;
+  $w('w_waba').value = wa.wa_waba_id; $w('w_ver').value = wa.wa_graph_version;
+  $w('w_tpl').value = wa.wa_template; $w('w_lang').value = wa.wa_lang; $w('w_cc').value = wa.wa_country_code;
+  $w('w_auto').checked = wa.wa_auto_send; $w('w_params').value = wa.wa_param_count === '0' ? '0' : '4'; tplHint();
+  $w('w_token').value = ''; $w('w_secret').value = '';
+  $w('w_token_hint').textContent = wa.has_token ? 'Saved. Leave blank to keep it.' : 'A permanent System User token from Meta Business Settings.';
+  if (wa.has_app_secret) $w('w_secret_hint').textContent = 'Saved. Leave blank to keep it.';
+  $w('w_status').innerHTML = wa.configured ? '<span class="pill ok">Connected</span>' : '<span class="pill new">Not set up</span>';
+  $w('w_hook').textContent = location.origin + '/api/whatsapp/webhook';
+  $w('w_verify').textContent = wa.wa_verify_token;
+  $w('w_chips').innerHTML = Object.entries(wa.variables).map(([k, label]) =>
+    `<button type="button" class="btn ghost sm" onclick="insertVar('${k}')" title="Inserts {${k}}">+ ${esc(label)}</button>`).join('');
+  $w('w_addr').value = wa.wa_address; $w('w_place').value = wa.wa_place; $w('w_book').value = wa.wa_booking_link; $w('w_loc').value = wa.wa_location_link;
+  if (!waDirty) $w('w_text').value = wa.wa_template_text;
+  previewWA(); tplState(); loadLib();
+}
+const TPL_PILL = { APPROVED: ['ok', 'Approved'], PENDING: ['warn', 'Waiting for Meta'], IN_APPEAL: ['warn', 'In appeal'], REJECTED: ['bad', 'Rejected'], PAUSED: ['warn', 'Paused'], DISABLED: ['bad', 'Disabled'] };
+let waLib = [];
+async function loadLib() {
+  try { waLib = await api('/api/whatsapp/templates'); } catch (err) { $w('w_lib').innerHTML = `<p class="small muted">${esc(err.message)}</p>`; return; }
+  if (!waLib.length) { $w('w_lib').innerHTML = '<p class="small muted">Nothing yet. Messages appear here once you send them to Meta for approval.</p>'; return; }
+  const vals = { ...WA_EXAMPLE, ...(wa.wa_address ? { address: wa.wa_address } : {}), ...(wa.wa_place ? { place: wa.wa_place } : {}), ...(wa.wa_booking_link ? { booking_link: wa.wa_booking_link } : {}), ...(wa.wa_location_link ? { location_link: wa.wa_location_link } : {}) };
+  $w('w_lib').innerHTML = waLib.map(t => {
+    const [cls, label] = TPL_PILL[t.status] || ['new', t.status];
+    const fields = t.fields.map(f => (wa.variables[f] || f)).join(', ') || 'no fields';
+    return `<div style="border:1px solid var(--a8-border);border-radius:10px;padding:10px 12px;margin-bottom:8px${t.in_use ? ";border-color:var(--a8-violet);background:var(--a8-tint2)" : ""}">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><code>${esc(t.name)}</code> <span class="pill ${cls}">${esc(label)}</span>${t.in_use ? ' <span class="pill ok">In use</span>' : ''}
+        <span class="small muted" style="margin-left:auto">${esc((t.created_at || '').slice(0, 10))}</span></div>
+      <div class="small" style="margin:6px 0;white-space:pre-wrap">${esc(t.text.replace(/\{(\w+)\}/g, (m, k) => vals[k] ?? m))}</div>
+      <div class="small muted">Includes: ${esc(fields)}${t.reason ? ' · Reason: ' + esc(t.reason) : ''}</div>
+      <div class="btns" style="margin-top:6px">
+        ${t.status === 'APPROVED' && !t.in_use ? `<button type="button" class="btn sm" onclick="useTpl(${t.id}, this)">Use this template</button>` : ''}
+        <button type="button" class="btn ghost sm" onclick="copyTpl(${t.id})">Edit a copy</button>
+        ${t.in_use ? '' : `<button type="button" class="btn ghost sm" onclick="delTpl(${t.id})">Remove</button>`}
+      </div></div>`;
+  }).join('');
+}
+async function useTpl(id, btn) {
+  const t = waLib.find(x => x.id === id);
+  if (!confirm(`Use "${t.name}" for all new WhatsApp invites?`)) return;
+  btn.disabled = true;
+  try { wa = await api(`/api/whatsapp/templates/${id}/use`, { method: 'POST' }); waDirty = false; toast(`Invites now use "${t.name}".`, 6000); }
+  catch (err) { toast(err.message, 7000); }
+  loadWA();
+}
+function copyTpl(id) {
+  const t = waLib.find(x => x.id === id);
+  waDirty = true; $w('w_text').value = t.text; previewWA(); $w('w_text').scrollIntoView({ block: 'center' }); $w('w_text').focus();
+  toast('Loaded into the editor. Change it, then Send to Meta for approval.', 6000);
+}
+async function delTpl(id) {
+  const t = waLib.find(x => x.id === id);
+  if (!confirm(`Remove "${t.name}" from this list? It stays in your Meta account.`)) return;
+  try { await api(`/api/whatsapp/templates/${id}`, { method: 'DELETE' }); toast('Removed from the list'); }
+  catch (err) { toast(err.message, 7000); }
+  loadLib();
+}
+async function refreshLib(btn) {
+  btn.disabled = true;
+  try { wa = await api('/api/whatsapp/template/refresh', { method: 'POST' }); toast('Statuses updated from Meta'); }
+  catch (err) { toast(err.message, 7000); }
+  btn.disabled = false; loadWA();
+}
+function insertVar(k) {
+  const t = $w('w_text'), a = t.selectionStart ?? t.value.length, b = t.selectionEnd ?? a, ins = '{' + k + '}';
+  waDirty = true; t.value = t.value.slice(0, a) + ins + t.value.slice(b); t.focus(); t.selectionStart = t.selectionEnd = a + ins.length; previewWA();
+}
+function previewWA() {
+  const t = $w('w_text').value;
+  const vals = { ...WA_EXAMPLE, ...(wa.wa_address ? { address: wa.wa_address } : {}), ...(wa.wa_place ? { place: wa.wa_place } : {}), ...(wa.wa_booking_link ? { booking_link: wa.wa_booking_link } : {}), ...(wa.wa_location_link ? { location_link: wa.wa_location_link } : {}) };
+  $w('w_preview').textContent = t.replace(/\{(\w+)\}/g, (m, k) => vals[k] ?? m);
+  const bad = [...t.matchAll(/\{(\w*)\}/g)].map(m => m[1]).filter(k => !(k in WA_EXAMPLE));
+  $w('w_len').innerHTML = `${t.length} / 1024 characters` + (bad.length ? ` · <span style="color:var(--bad)">Unknown: ${bad.map(b => esc('{' + b + '}')).join(', ')}</span>` : '');
+}
+function tplState() {
+  const st = wa.wa_pending_status, rows = [];
+  rows.push(`<div class="small"><b>In use now:</b> <code>${esc(wa.wa_template)}</code>${wa.wa_param_count === '0' ? ' (no variables)' : ''}</div>`);
+  if (wa.wa_pending_name && st !== 'APPROVED') {
+    const cls = st === 'REJECTED' ? 'bad' : 'warn';
+    rows.push(`<div class="small" style="margin-top:6px"><b>Sent for approval:</b> <code>${esc(wa.wa_pending_name)}</code> <span class="pill ${cls}">${esc(st === 'REJECTED' ? 'Rejected' : st === 'PENDING' ? 'Waiting for Meta' : st)}</span>
+      ${st !== 'REJECTED' ? '<button type="button" class="btn ghost sm" onclick="refreshTpl(this)">Check status</button>' : ''}</div>`);
+    if (st === 'REJECTED') rows.push(`<div class="callout bad small" style="margin-top:6px">Meta rejected it${wa.wa_pending_reason ? ': ' + esc(wa.wa_pending_reason) : ''}. Change the wording and send it again.</div>`);
+  }
+  if (wa.text_changed && !(wa.wa_pending_text === wa.wa_template_text && st !== 'REJECTED'))
+    rows.push(`<div class="small muted" style="margin-top:6px">Your edited message isn't approved yet. Candidates still get the last approved one until you send it to Meta and it's approved.</div>`);
+  $w('w_tstate').innerHTML = rows.join('');
+  $w('w_submit').disabled = !wa.can_submit;
+  $w('w_submit').title = wa.can_submit ? '' : 'Add the WhatsApp Business Account ID and access token first.';
+  $w('w_sample').textContent = wa.sample_template;
+}
+async function saveWA(e) {
+  e.preventDefault();
+  const body = {
+    wa_business_number: $w('w_num').value, wa_phone_number_id: $w('w_pid').value.trim(),
+    wa_waba_id: $w('w_waba').value.trim(), wa_graph_version: $w('w_ver').value.trim() || 'v23.0',
+    wa_token: $w('w_token').value || null, wa_app_secret: $w('w_secret').value || null,
+    wa_template: $w('w_tpl').value.trim(), wa_lang: $w('w_lang').value.trim(),
+    wa_param_count: $w('w_params').value,
+    wa_country_code: $w('w_cc').value.replace(/\D/g, ''), wa_auto_send: $w('w_auto').checked,
+  };
+  try { await api('/api/whatsapp', { method: 'PUT', body }); toast('WhatsApp settings saved'); loadWA(); }
+  catch (err) { toast(err.message, 6000); }
+}
+async function saveDetails(e) {
+  e.preventDefault();
+  try {
+    await api('/api/whatsapp', { method: 'PUT', body: { wa_address: $w('w_addr').value.trim(), wa_place: $w('w_place').value.trim(), wa_booking_link: $w('w_book').value.trim(), wa_location_link: $w('w_loc').value.trim() } });
+    toast('Message details saved. The next invites use them.'); await loadWA();
+    const used = (wa.active_text.match(/\{(\w+)\}/g) || []);
+    if ($w('w_addr').value && !used.includes('{address}')) toast('Tip: add "office address" to the message below and send it for approval to include the address.', 7000);
+  } catch (err) { toast(err.message, 6000); }
+}
+async function saveText() {
+  try { await api('/api/whatsapp', { method: 'PUT', body: { wa_template_text: $w('w_text').value } }); waDirty = false; toast('Message saved'); await loadWA(); return true; }
+  catch (err) { toast(err.message, 7000); return false; }
+}
+function useBooking() { waDirty = true; $w('w_text').value = wa.booking_text; previewWA(); toast('Booking-link text inserted. Add a booking link to each vacancy, then Save message.', 6000); }
+function resetText() { waDirty = true; $w('w_text').value = wa.default_text || WA_DEFAULT; previewWA(); toast('Default text restored. Click Save message to keep it.'); }
+async function submitText(btn) {
+  if (!(await saveText())) return;
+  btn.disabled = true; btn.textContent = 'Sending…';
+  try { wa = await api('/api/whatsapp/template/submit', { method: 'POST' }); toast(`Sent to Meta as "${wa.wa_pending_name}". Check back for approval.`, 7000); }
+  catch (err) { toast(err.message, 8000); }
+  btn.textContent = 'Send to Meta for approval'; loadWA();
+}
+async function refreshTpl(btn) {
+  btn.disabled = true;
+  try { wa = await api('/api/whatsapp/template/refresh', { method: 'POST' }); toast(wa.wa_pending_status === 'APPROVED' ? 'Approved. Invites now use the new message.' : 'Status: ' + wa.wa_pending_status.toLowerCase(), 6000); }
+  catch (err) { toast(err.message, 7000); }
+  loadWA();
+}
+async function checkWA(btn) {
+  btn.disabled = true; $w('w_check').textContent = 'Checking with Meta…';
+  try {
+    const r = await api('/api/whatsapp/check', { method: 'POST' });
+    $w('w_check').innerHTML = `<span class="pill ok">Connected</span> ${esc(r.name || '')} · ${esc(r.number || '')}${r.quality ? ' · quality ' + esc(r.quality) : ''}` +
+      (r.templates ? `<div style="margin-top:6px">Templates on Meta: ${r.templates.map(t => `<code>${esc(t.name)}</code> (${esc((t.status || '').toLowerCase())})`).join(', ') || 'none'}</div>` : '');
+  } catch (err) { $w('w_check').innerHTML = `<span class="pill bad">Not connected</span> ${esc(err.message)}`; }
+  btn.disabled = false;
+}
+function tplHint() {
+  $w('w_params_hint').textContent = $w('w_params').value === '0'
+    ? "For a first test: template hello_world, language en_US. Candidates won't get interview details with this."
+    : 'Uses the approved message on the right.';
+}
+async function testWA(btn) {
+  const to = $w('w_test').value;
+  if (!to) return toast('Enter your phone number first.');
+  btn.disabled = true;
+  try { const r = await api('/api/whatsapp/test', { method: 'POST', body: { to } }); toast((r.ok ? '✓ ' : '✗ ') + r.message, 7000); }
+  catch (err) { toast(err.message, 5000); } finally { btn.disabled = false; }
+}
+
+load(); loadWA();
+</script>
+</body>
+</html>

@@ -5,12 +5,9 @@ personal, non-commercial use, so company recruitment needs **Vercel Pro**.
 
 ## 1. Put the code on GitHub
 
-1. Unzip `cv-screener-vercel.zip`.
-2. On github.com, create a new repository. Set it to **Private**.
-3. Choose **uploading an existing file** and drag in everything inside the `cv-screener-vercel` folder
-   (`app`, `static`, `server.py`, `requirements.txt`, `vercel.json` and the rest). Commit.
-   `server.py` must be at the top level, not inside another folder. Files starting with a dot may be
-   hidden on a Mac: press Cmd + Shift + . to show them.
+1. Extract `activ8cv-upload.zip`. There are no folders inside, only files.
+2. On github.com, create a repository set to **Private** (or open the one you already have).
+3. **Add file > Upload files**. Open the extracted folder, press Ctrl + A to select every file, drag them in, and commit.
 
 ## 2. Create the project on Vercel
 

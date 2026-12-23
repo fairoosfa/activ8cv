@@ -5,13 +5,13 @@ Setup: see **DEPLOY-VERCEL.md**.
 | File | What it does |
 |---|---|
 | `server.py` | Entry point for Vercel |
-| `app/main.py` | Pages, API and login |
-| `app/db.py` | Postgres storage, including the CV files |
-| `app/jobs.py` | Work queue: scores CVs and reads mailboxes one piece at a time |
-| `app/mail.py` | Reads CV emails (IMAP, read-only) |
-| `app/screening.py` | Scores CVs with Claude |
-| `app/whatsapp.py` | Interview invites |
-| `static/` | The Screening and Admin pages |
+| `main.py` | Pages, API and login |
+| `db.py` | Postgres storage, including the CV files |
+| `jobs.py` | Work queue: scores CVs and reads mailboxes one piece at a time |
+| `mail.py` | Reads CV emails (IMAP, read-only) |
+| `screening.py` | Scores CVs with Claude |
+| `whatsapp.py` | Interview invites |
+| `index.html`, `admin.html`, `common.js`, `style.css` | The Screening and Admin pages |
 
-Run locally: fill in `.env` (copy `.env.example`), then
+Run locally: put the settings from DEPLOY-VERCEL.md in a `.env` file, then
 `pip install -r requirements.txt uvicorn && uvicorn server:app`.
