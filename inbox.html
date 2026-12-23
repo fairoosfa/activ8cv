@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inbox · Activ8 CV Screener</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Montserrat:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  tr.unread td{font-weight:700;color:var(--a8-strong)}
+  #rows td{overflow-wrap:anywhere}
+  #rows .when{white-space:nowrap}
+  .mailbody{white-space:pre-wrap;overflow-wrap:anywhere}
+  .drawer-head h2{overflow-wrap:anywhere}
+  .drawer-head .x{color:#E2CCF2;float:right}
+  .files{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+  .files .btn{white-space:normal;overflow-wrap:anywhere}
+  .pager{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:12px}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/static/index.html"><span class="tab">activ8</span> CV Screener</a>
+  <nav class="nav">
+    <a href="/static/index.html">Screening</a>
+    <a href="/static/inbox.html" class="active">Inbox</a>
+    <a href="/static/admin.html">Admin</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow">Inbox</div>
+      <h1 id="title">All emails</h1>
+    </div>
+    <div class="btns"><button class="btn subtle" onclick="load()">Refresh</button></div>
+  </div>
+
+  <div class="card" style="padding:16px">
+    <div class="toolbar">
+      <select id="box" aria-label="Mailbox" style="display:none" onchange="page=1;load()"></select>
+      <input id="q" type="search" aria-label="Search sender or subject" placeholder="Search sender or subject" style="min-width:260px">
+      <button class="btn subtle" onclick="page=1;load()">Search</button>
+      <span style="flex:1"></span>
+      <span class="small muted" id="count"></span>
+    </div>
+    <table>
+      <thead><tr><th style="width:26%">From</th><th>Subject</th><th style="width:120px">Files</th><th style="width:170px">Received</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="pager">
+      <button class="btn ghost sm" id="newer" onclick="page--;load()">Newer</button>
+      <span class="small muted" id="pageNo"></span>
+      <button class="btn ghost sm" id="older" onclick="page++;load()">Older</button>
+    </div>
+  </div>
+</main>
+
+<div class="drawer-bg" id="drawerBg" onclick="closeMail()"></div>
+<aside class="drawer" id="drawer" aria-label="Email"></aside>
+
+<div class="footer">Activ8 Asia · CV Screener · Emails are shown live from the mailbox. Opening one here does not mark it as read.</div>
+
+<script src="/static/common.js"></script>
+<script>
+let page = 1, turn = 0, opening = 0;
+const $ = id => document.getElementById(id);
+const note = html => `<tr><td colspan="4"><div class="empty">${html}</div></td></tr>`;
+const when = s => { const d = new Date(s); return !s || isNaN(d) ? '' : d.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); };
+const size = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+
+async function init() {
+  try {
+    const boxes = await api('/api/mailboxes');
+    if (!boxes.length) { $('rows').innerHTML = note('No mailbox yet. Add one in <a href="/static/admin.html">Admin → CV mailboxes</a>.'); pager(1); return; }
+    $('box').innerHTML = boxes.map(b => `<option value="${b.id}">${esc(b.email)}</option>`).join('');
+    $('box').style.display = boxes.length > 1 ? '' : 'none';
+    load();
+  } catch (e) { $('rows').innerHTML = note(esc(e.message)); }
+}
+
+function pager(pages) {
+  $('newer').disabled = page <= 1;
+  $('older').disabled = page >= pages;
+  $('pageNo').textContent = `Page ${page.toLocaleString()} of ${pages.toLocaleString()}`;
+}
+
+async function load() {
+  const box = $('box').value, q = $('q').value.trim(), mine = ++turn;
+  if (!box) return;
+  $('title').textContent = $('box').selectedOptions[0].textContent;
+  $('newer').disabled = $('older').disabled = true;
+  $('count').textContent = '';
+  $('rows').innerHTML = note('Loading emails…');
+  try {
+    const r = await api(`/api/mailboxes/${box}/messages?page=${page}&q=${encodeURIComponent(q)}`);
+    if (mine !== turn) return;
+    $('count').textContent = `${r.total.toLocaleString()} ${q ? 'found' : 'emails'}`;
+    $('rows').innerHTML = r.messages.map(m => `<tr class="clickable${m.unread ? ' unread' : ''}" tabindex="0" data-uid="${m.uid}">
+      <td>${esc(m.from_name || m.from_email || 'Unknown sender')}${m.from_name ? `<div class="small muted" style="font-weight:400">${esc(m.from_email)}</div>` : ''}</td>
+      <td>${esc(m.subject || '(no subject)')}</td>
+      <td>${m.cv ? '<span class="pill ok">Document</span>' : m.attachment ? '<span class="pill new">File</span>' : ''}</td>
+      <td class="when">${esc(when(m.date))}</td></tr>`).join('') || note(q ? 'No emails match this search.' : 'This mailbox is empty.');
+    pager(r.pages);
+  } catch (e) {
+    if (mine !== turn) return;
+    $('rows').innerHTML = note(esc(e.message));
+    $('newer').disabled = page <= 1;
+  }
+}
+
+async function openMail(uid) {
+  const base = `/api/mailboxes/${$('box').value}/messages/${uid}`, mine = ++opening;
+  const close = '<button class="x" aria-label="Close" onclick="closeMail()">×</button>';
+  $('drawer').innerHTML = `<div class="drawer-head">${close}<h2>Opening email…</h2></div>`;
+  $('drawer').classList.add('open'); $('drawerBg').classList.add('open');
+  try {
+    const m = await api(base);
+    if (mine !== opening) return;
+    $('drawer').innerHTML = `<div class="drawer-head">${close}<h2>${esc(m.subject || '(no subject)')}</h2></div>
+      <div class="drawer-body">
+        <div><b>${esc(m.from_name || m.from_email)}</b> <span class="muted">${esc(m.from_name ? m.from_email : '')}</span></div>
+        <div class="small muted" style="margin-bottom:16px">${esc(when(m.date))}${m.to ? `<br>To: ${esc(m.to)}` : ''}${m.cc ? `<br>Cc: ${esc(m.cc)}` : ''}</div>
+        ${m.files.length ? `<div class="files">${m.files.map(f => `<a class="btn subtle sm" href="${base}/files/${f.index}">${esc(f.name)} (${size(f.size)})</a>`).join('')}</div>` : ''}
+        <div class="card mailbody">${esc(m.body || 'This email has no text.')}</div>
+      </div>`;
+  } catch (e) {
+    if (mine === opening) $('drawer').innerHTML = `<div class="drawer-head">${close}<h2>Could not open this email</h2></div><div class="drawer-body">${esc(e.message)}</div>`;
+  }
+}
+function closeMail() { opening++; $('drawer').classList.remove('open'); $('drawerBg').classList.remove('open'); }
+
+$('rows').addEventListener('click', e => { const r = e.target.closest('[data-uid]'); if (r) openMail(r.dataset.uid); });
+$('rows').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.uid) openMail(e.target.dataset.uid); });
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') { page = 1; load(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMail(); });
+init();
+</script>
+</body>
+</html>

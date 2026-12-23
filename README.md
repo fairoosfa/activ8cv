@@ -11,7 +11,7 @@ Setup: see **DEPLOY-VERCEL.md**.
 | `mail.py` | Reads CV emails (IMAP, read-only) |
 | `screening.py` | Scores CVs with Claude |
 | `whatsapp.py` | Interview invites |
-| `index.html`, `admin.html`, `common.js`, `style.css` | The Screening and Admin pages |
+| `index.html`, `inbox.html`, `admin.html`, `common.js`, `style.css` | The Screening, Inbox and Admin pages |
 
 Run locally: put the settings from DEPLOY-VERCEL.md in a `.env` file, then
 `pip install -r requirements.txt uvicorn && uvicorn server:app`.

@@ -5,10 +5,12 @@ is marked as read or moved. Each (Message-ID, attachment) pair is stored once.
 """
 import email
 import hashlib
+import html
 import imaplib
 import re
 import time
-from datetime import datetime, timedelta
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from email.header import decode_header, make_header
 from email.utils import parseaddr, parsedate_to_datetime
 
@@ -37,8 +39,8 @@ def _body_text(msg):
     for part in msg.walk():
         if part.get_content_type() == "text/html" and not part.get_filename():
             try:
-                html = part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace")
-                return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)).strip()
+                markup = part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace")
+                return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", markup)).strip()
             except Exception:
                 continue
     return ""
@@ -183,3 +185,168 @@ def fetch_mailbox(mailbox, budget=180):
         except Exception:
             pass
     return added, complete
+
+
+# ---- inbox viewer ----------------------------------------------------------
+# Shows every email live from the mailbox. Nothing is stored, and the mailbox is opened read-only.
+
+PAGE_SIZE = 50
+MAX_MESSAGE_BYTES = 30 * 1024 * 1024
+
+
+@contextmanager
+def _open(mailbox):
+    conn = imaplib.IMAP4_SSL(mailbox["imap_host"], int(mailbox["imap_port"]), timeout=30)
+    try:
+        conn.login(mailbox["username"], db.decrypt(mailbox["password_enc"]))
+        typ, data = conn.select(_quote(mailbox["folder"]), readonly=True)
+        if typ != "OK":
+            raise RuntimeError(f"Folder '{mailbox['folder']}' not found")
+        yield conn, int(data[0] or 0)
+    finally:
+        try:
+            conn.logout()
+        except Exception:
+            pass
+
+
+def _search(conn, q):
+    """Message numbers whose sender or subject contains q, oldest first."""
+    q = re.sub(r"[\x00-\x1f\x7f]+", " ", q).strip()[:200]
+    if q.isascii():
+        term = '"' + q.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        typ, data = conn.search(None, "OR", "FROM", term, "SUBJECT", term)
+    else:   # non-English text has to be sent separately, one field at a time
+        conn.literal = q.encode("utf-8")
+        typ, data = conn.search("UTF-8", "SUBJECT")
+    if typ != "OK":
+        raise RuntimeError("The mail server could not run this search.")
+    return [int(n) for n in data[0].split()] if data and data[0] else []
+
+
+def _sent_at(msg):
+    try:
+        d = parsedate_to_datetime(msg.get("Date"))
+        return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).isoformat()
+    except Exception:
+        return ""
+
+
+def list_messages(mailbox, page=1, q=""):
+    """One page of emails, newest first."""
+    with _open(mailbox) as (conn, count):
+        if q.strip():
+            nums = _search(conn, q)
+            total = len(nums)
+            wanted = nums[::-1][(page - 1) * PAGE_SIZE:page * PAGE_SIZE]
+        else:
+            total = count
+            top = count - (page - 1) * PAGE_SIZE
+            wanted = list(range(top, max(0, top - PAGE_SIZE), -1))
+        found = {}
+        if wanted:
+            typ, data = conn.fetch(",".join(map(str, wanted)),
+                                   "(UID FLAGS BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+            if typ != "OK":
+                raise RuntimeError("The mail server did not return the emails.")
+            num = None
+            for part in data or []:
+                text, literal = part if isinstance(part, tuple) else (part or b"", b"")
+                start = re.match(rb"(\d+) \(", text)
+                if start:
+                    num = int(start.group(1))
+                    found[num] = {"info": b"", "head": b""}
+                if num is None:
+                    continue
+                if b"HEADER.FIELDS" in text[-90:].upper() and literal:
+                    found[num]["head"] = literal
+                    literal = b""
+                found[num]["info"] += text + literal
+    out = []
+    for n in wanted:
+        m = found.get(n)
+        uid = re.search(rb"\bUID (\d+)", m["info"]) if m else None
+        if not uid:
+            continue
+        head = email.message_from_bytes(m["head"])
+        name, addr = parseaddr(_decode(head.get("From")))
+        info = m["info"].lower()
+        flags = re.search(rb"flags \(([^)]*)\)", info)
+        out.append({
+            "uid": int(uid.group(1)), "from_name": name, "from_email": addr,
+            "subject": _decode(head.get("Subject")), "date": _sent_at(head),
+            "unread": b"\\seen" not in (flags.group(1) if flags else b""),
+            "attachment": b'"attachment"' in info or b'"filename' in info,
+            "cv": bool(re.search(rb'\.(pdf|docx?|rtf|txt)(\?=)?"', info)),
+        })
+    return {"total": total, "page": page, "pages": max(1, -(-total // PAGE_SIZE)), "messages": out}
+
+
+def _fetch_message(mailbox, uid):
+    with _open(mailbox) as (conn, _):
+        typ, data = conn.uid("FETCH", str(int(uid)), "(RFC822.SIZE)")
+        first = next((d for d in data or [] if d), None)
+        size = re.search(rb"RFC822\.SIZE (\d+)", first if isinstance(first, bytes) else b"")
+        if typ != "OK" or not size:
+            return None
+        if int(size.group(1)) > MAX_MESSAGE_BYTES:
+            raise RuntimeError("This email is too large to open here. Open it in webmail.")
+        typ, data = conn.uid("FETCH", str(int(uid)), "(BODY.PEEK[])")
+        raw = next((d[1] for d in data or [] if isinstance(d, tuple)), None)
+        return email.message_from_bytes(raw) if typ == "OK" and raw else None
+
+
+def _files(msg):
+    """(filename, part) for every attached file, in a fixed order."""
+    out = []
+    for part in msg.walk():
+        name = _decode(part.get_filename())
+        if name and not part.is_multipart():
+            out.append((re.sub(r"[\x00-\x1f/\\]+", "_", name), part))
+    return out
+
+
+def _part_text(part):
+    data = part.get_payload(decode=True) or b""
+    try:
+        return data.decode(part.get_content_charset() or "utf-8", "replace")
+    except LookupError:
+        return data.decode("utf-8", "replace")
+
+
+def _readable(msg):
+    """The email as plain text. HTML is never passed to the browser, so it can't run or track."""
+    parts = [p for p in msg.walk() if not p.get_filename()]
+    plain = "\n".join(_part_text(p) for p in parts if p.get_content_type() == "text/plain").strip()
+    if plain:
+        return plain
+    text = "\n".join(_part_text(p) for p in parts if p.get_content_type() == "text/html")
+    text = re.sub(r"(?is)<(style|script|head|title)\b.*?</\1>|<!--.*?-->", " ", text)
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"(?i)<br\s*/?>|</(p|div|tr|li|h[1-6]|table)>", "\n", text)
+    text = html.unescape(re.sub(r"<[^>]+>", " ", text)).replace("\xa0", " ")
+    text = "\n".join(re.sub(r" +", " ", line).strip() for line in text.split("\n"))
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def read_message(mailbox, uid):
+    msg = _fetch_message(mailbox, uid)
+    if msg is None:
+        return None
+    name, addr = parseaddr(_decode(msg.get("From")))
+    return {
+        "uid": uid, "from_name": name, "from_email": addr, "to": _decode(msg.get("To")),
+        "cc": _decode(msg.get("Cc")), "subject": _decode(msg.get("Subject")), "date": _sent_at(msg),
+        "body": _readable(msg)[:200000],
+        "files": [{"index": i, "name": n, "size": len(p.get_payload(decode=True) or b"")}
+                  for i, (n, p) in enumerate(_files(msg))],
+    }
+
+
+def read_file(mailbox, uid, index):
+    msg = _fetch_message(mailbox, uid)
+    files = _files(msg) if msg is not None else []
+    if not 0 <= index < len(files):
+        return None
+    name, part = files[index]
+    return name, part.get_payload(decode=True) or b""

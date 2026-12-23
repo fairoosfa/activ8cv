@@ -23,7 +23,7 @@ import db, jobs, mail, screening, whatsapp  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 # The only files the site hands out. Everything else in this folder is code.
-PAGE_FILES = {"index.html": "text/html", "admin.html": "text/html", "common.js": "text/javascript", "style.css": "text/css"}
+PAGE_FILES = {"index.html": "text/html", "admin.html": "text/html", "inbox.html": "text/html", "common.js": "text/javascript", "style.css": "text/css"}
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 CRON_SECRET = os.environ.get("CRON_SECRET", "")
 PUBLIC_PATHS = ("/api/whatsapp/webhook", "/api/cron")   # these check their own signature / secret
@@ -214,6 +214,40 @@ def test_mailbox(mid: int):
         return {"ok": True, "message": f"Connected. {n} message(s) in {m['folder']}."}
     except Exception as e:
         return {"ok": False, "message": str(e)}
+
+
+# ---- inbox viewer (every email, read live, nothing stored) -------------------
+
+def _inbox(mid, fn, *args):
+    m = db.row("SELECT * FROM mailboxes WHERE id=?", (mid,))
+    if not m:
+        raise HTTPException(404, "Mailbox not found.")
+    try:
+        out = fn(m, *args)
+    except Exception as e:
+        raise HTTPException(502, f"Could not read the mailbox: {str(e)[:300]}")
+    if out is None:
+        raise HTTPException(404, "This email or file is no longer in the mailbox.")
+    return out
+
+
+@app.get("/api/mailboxes/{mid}/messages")
+def inbox_list(mid: int, page: int = 1, q: str = ""):
+    return _inbox(mid, mail.list_messages, max(1, page), q)
+
+
+@app.get("/api/mailboxes/{mid}/messages/{uid}")
+def inbox_message(mid: int, uid: int):
+    return _inbox(mid, mail.read_message, uid)
+
+
+@app.get("/api/mailboxes/{mid}/messages/{uid}/files/{index}")
+def inbox_file(mid: int, uid: int, index: int):
+    name, data = _inbox(mid, mail.read_file, uid, index)
+    return StreamingResponse(
+        (data[i:i + 262144] for i in range(0, len(data), 262144)), media_type="application/octet-stream",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}",
+                 "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 
 # ---- vacancies + scoring matrix (admin) -------------------------------------
